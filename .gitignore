@@ -1,0 +1,14 @@
+# Supabase CLI local state
+.temp/
+supabase/.temp/
+
+# env / secrets
+.env
+.env.*
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
