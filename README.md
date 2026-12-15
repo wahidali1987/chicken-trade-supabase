@@ -14,6 +14,8 @@ linked to a trader through `staff.trader_id`.
 |---|---|
 | `schema.sql` | Full base schema: `app_settings`, `traders`, `staff`, `farmers`, `customers`, `orders`, the `current_trader_id()` helper and all RLS policies |
 | `archive_farmers_customers.sql` | Adds the `archived` flag to `farmers` and `customers` |
+| `payment_tombstones.sql` | Adds `deleted_payment_ids` to `farmers`/`customers` — multi-device sync merge for the `payments` array |
+| `staff_payroll.sql` | Adds daily/monthly pay (`pay_type`, `pay_rate`, `earnings`, `payments`, and their tombstone lists) to `staff` |
 | `analytics_events.sql` | Write-only product analytics / crash-log table |
 | `storage_dhaar_photos.sql` | `dhaar-photos` storage bucket and its upload policies |
 | `run_all_pending.sql` | Idempotent catch-up script (`app_settings` + subscription columns) for a database created before those were added |
@@ -27,8 +29,10 @@ Run these in the Supabase SQL editor, in this order:
 
 1. `schema.sql`
 2. `archive_farmers_customers.sql`
-3. `analytics_events.sql`
-4. `storage_dhaar_photos.sql`
+3. `payment_tombstones.sql`
+4. `staff_payroll.sql`
+5. `analytics_events.sql`
+6. `storage_dhaar_photos.sql`
 
 Then deploy the edge function (see below).
 
@@ -39,6 +43,53 @@ individual migrations above it is still missing.
 > This ordering is derived from reading the files, not from replaying
 > them against a fresh project. Verify on a scratch Supabase project
 > before relying on it.
+
+## CLI migrations (`supabase/migrations/`)
+
+The same six files above are also tracked as ordered, timestamped
+migrations under `supabase/migrations/`, so schema changes can go through
+`supabase db push` (and the CI workflow below) instead of pasting SQL
+into the dashboard by hand from here on.
+
+**One-time catch-up for this project** (`tradpro`, already has the first
+four applied by hand, from before this existed): tell the CLI they're
+already applied, so `db push` doesn't try to re-run `schema.sql`'s plain
+`create table` statements against tables that already exist.
+
+```sh
+cd supabase
+supabase link --project-ref ymdlifpzqetlwbdbjwyq
+supabase migration repair --status applied 20260101000001  # schema.sql
+supabase migration repair --status applied 20260101000002  # archive_farmers_customers.sql
+supabase migration repair --status applied 20260101000005  # analytics_events.sql
+supabase migration repair --status applied 20260101000006  # storage_dhaar_photos.sql
+```
+
+Then push the two genuinely-not-yet-applied ones:
+
+```sh
+supabase db push
+```
+
+That applies `20260101000003_payment_tombstones.sql` and
+`20260101000004_staff_payroll.sql` — both idempotent (`add column if not
+exists`), safe even if run twice.
+
+From then on, a new schema change is just: add a new
+`supabase/migrations/<timestamp>_<name>.sql` file, `supabase db push` to
+apply it locally/manually, and let the CI workflow apply it to `tradpro`
+on merge to `master`.
+
+### CI: `.github/workflows/deploy-migrations.yml`
+
+Runs `supabase db push` against `tradpro` whenever a migration file is
+pushed to `master`. Needs two repo secrets (Settings → Secrets and
+variables → Actions), not committed anywhere:
+
+- `SUPABASE_ACCESS_TOKEN` — a personal access token from
+  [supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens)
+- `SUPABASE_DB_PASSWORD` — this project's database password (Project
+  Settings → Database)
 
 ## Edge function: `create-staff`
 
